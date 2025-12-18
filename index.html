@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>크리스마스 개구리 테트리스</title>
+    <style>
+        body {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            /* 크리스마스 컨셉 배경 패턴 */
+            background-color: #2d5a27;
+            background-image: url("data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Ctext x='10' y='30' font-size='20'%3E☃️%3C/text%3E%3Ctext x='40' y='50' font-size='20'%3E🎄%3C/text%3E%3C/svg%3E");
+            font-family: 'Arial', sans-serif;
+            user-select: none;
+            padding-top: 20px;
+            overflow: hidden;
+        }
+
+        #game-info {
+            display: flex;
+            justify-content: space-around;
+            width: 420px; /* 가로 확장 대응 */
+            margin-bottom: 15px;
+            color: white;
+            text-shadow: 2px 2px 4px #000;
+            font-weight: bold;
+        }
+
+        #game-container {
+            position: relative;
+            border: 8px solid #c0392b; /* 크리스마스 레드 테두리 */
+            background-color: rgba(0, 0, 0, 0.85);
+            box-shadow: 0 0 30px rgba(255, 255, 255, 0.2);
+        }
+
+        /* 점수 강조 애니메이션 레이어 */
+        #score-popup {
+            position: absolute;
+            top: 40%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #f1c40f;
+            font-size: 50px;
+            font-weight: bold;
+            text-shadow: 0 0 10px #000;
+            pointer-events: none;
+            opacity: 0;
+            transition: all 0.5s ease-out;
+            z-index: 10;
+        }
+
+        .show-score {
+            opacity: 1 !important;
+            top: 30% !important;
+        }
+
+        #controls {
+            display: grid;
+            grid-template-areas:
+                ". rotate ."
+                "left down right"
+                ". drop .";
+            width: 320px; 
+            margin-top: 20px;
+        }
+
+        .control-btn {
+            background-color: #c0392b;
+            color: white;
+            border: none;
+            padding: 15px;
+            margin: 5px;
+            font-size: 18px;
+            border-radius: 50%;
+            touch-action: manipulation;
+            box-shadow: 0 4px #7f231c;
+        }
+
+        .control-btn:active {
+            box-shadow: 0 0px #7f231c;
+            transform: translateY(4px);
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-info">
+        <div id="score-display">점수: 0</div>
+        <button id="start-button" onclick="startGame()" style="padding: 5px 15px; background: #fff; color: #c0392b; border-radius: 20px; border: none; cursor: pointer; font-weight: bold;">START 🎁</button>
+    </div>
+    
+    <div id="game-container">
+        <canvas id="tetris-canvas"></canvas>
+        <div id="score-popup"></div>
+    </div>
+    
+    <div id="controls">
+        <button id="btn-left" class="control-btn">◀</button>
+        <button id="btn-rotate" class="control-btn">↻</button>
+        <button id="btn-right" class="control-btn">▶</button>
+        <button id="btn-down" class="control-btn">▼</button>
+        <button id="btn-drop" class="control-btn">🚀</button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('tetris-canvas');
+        const ctx = canvas.getContext('2d');
+        const scoreDisplay = document.getElementById('score-display');
+        const scorePopup = document.getElementById('score-popup');
+        const startButton = document.getElementById('start-button');
+        
+        // 가로를 14칸으로 확장
+        const COLS = 14; 
+        const ROWS = 20; 
+        const BLOCK_SIZE = 25; 
+
+        canvas.width = COLS * BLOCK_SIZE;
+        canvas.height = ROWS * BLOCK_SIZE;
+        ctx.scale(BLOCK_SIZE, BLOCK_SIZE);
+
+        let playfield = []; 
+        let tetromino = null; 
+        let score = 0;
+        let gameOver = true;
+        let lastTime = 0;
+        let dropInterval = 700; 
+        let dropCounter = 0;
+        let rAF; 
+
+        const TETROMINOS = {
+            'I': { matrix: [[0, 0, 0, 0], [1, 1, 1, 1], [0, 0, 0, 0], [0, 0, 0, 0]], color: '#00f0f0' },
+            'J': { matrix: [[1, 0, 0], [1, 1, 1], [0, 0, 0]], color: '#0050f0' },
+            'L': { matrix: [[0, 0, 1], [1, 1, 1], [0, 0, 0]], color: '#f0a000' },
+            'O': { matrix: [[1, 1], [1, 1]], color: '#f0f000' },
+            'S': { matrix: [[0, 1, 1], [1, 1, 0], [0, 0, 0]], color: '#00f000' },
+            'T': { matrix: [[0, 1, 0], [1, 1, 1], [0, 0, 0]], color: '#a000f0' },
+            'Z': { matrix: [[1, 1, 0], [0, 1, 1], [0, 0, 0]], color: '#f00000' }
+        };
+
+        const NAMES = Object.keys(TETROMINOS);
+
+        function initGame() {
+            playfield = Array.from({ length: ROWS }, () => Array(COLS).fill('0'));
+            score = 0;
+            gameOver = false;
+            dropInterval = 700;
+            updateScore(0);
+            startButton.textContent = "RESET";
+        }
+
+        function startGame() {
+            if (!gameOver && !confirm("게임을 다시 시작할까요?")) return;
+            initGame();
+            getNewTetromino();
+            lastTime = 0;
+            if (rAF) cancelAnimationFrame(rAF);
+            update();
+        }
+
+        function getNewTetromino() {
+            const name = NAMES[Math.floor(Math.random() * NAMES.length)];
+            let matrix = JSON.parse(JSON.stringify(TETROMINOS[name].matrix));
+            const color = TETROMINOS[name].color;
+            
+            // 20% 확률로 모양 내부에 개구리(🐸) 삽입
+            let hasFrog = false;
+            if (Math.random() < 0.2) {
+                for(let r=0; r<matrix.length; r++) {
+                    for(let c=0; c<matrix[r].length; c++) {
+                        if(matrix[r][c] === 1) {
+                            matrix[r][c] = '🐸'; 
+                            hasFrog = true;
+                            break;
+                        }
+                    }
+                    if(hasFrog) break;
+                }
+            }
+
+            tetromino = { matrix, color, row: 0, col: Math.floor(COLS/2)-1 };
+            
+            if (!isValidMove(tetromino.matrix, 0, 0)) {
+                gameOver = true;
+                alert(`메리 크리스마스! 최종 점수: ${score}`);
+            }
+        }
+
+        function isValidMove(matrix, rowOff, colOff) {
+            for (let r = 0; r < matrix.length; r++) {
+                for (let c = 0; c < matrix[r].length; c++) {
+                    if (matrix[r][c] !== 0) {
+                        const nr = tetromino.row + r + rowOff;
+                        const nc = tetromino.col + c + colOff;
+                        if (nc < 0 || nc >= COLS || nr >= ROWS) return false;
+                        if (nr >= 0 && playfield[nr][nc] !== '0') return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        function clearLines() {
+            let linesCleared = 0;
+            let frogBonus = false;
+
+            for (let r = ROWS - 1; r >= 0; ) {
+                if (playfield[r].every(cell => cell !== '0')) {
+                    // 줄에 개구리가 있는지 확인
+                    if (playfield[r].some(cell => cell === '🐸')) frogBonus = true;
+                    
+                    linesCleared++;
+                    playfield.splice(r, 1);
+                    playfield.unshift(Array(COLS).fill('0'));
+                } else {
+                    r--;
+                }
+            }
+
+            if (linesCleared > 0) {
+                let gainedScore = linesCleared * 100 * (frogBonus ? 3 : 1);
+                updateScore(gainedScore);
+            }
+        }
+
+        function updateScore(amount) {
+            score += amount;
+            scoreDisplay.textContent = `점수: ${score}`;
+            if (amount > 0) {
+                showScorePopup(`+${amount}${amount > 100 ? ' 🐸!!' : ''}`);
+            }
+        }
+
+        function showScorePopup(text) {
+            scorePopup.textContent = text;
+            scorePopup.classList.add('show-score');
+            setTimeout(() => scorePopup.classList.remove('show-score'), 800);
+        }
+
+        function move(dir) {
+            if (gameOver) return;
+            if (isValidMove(tetromino.matrix, dir==='down'?1:0, dir==='left'?-1:(dir==='right'?1:0))) {
+                if(dir==='down') tetromino.row++;
+                else if(dir==='left') tetromino.col--;
+                else if(dir==='right') tetromino.col++;
+                draw();
+            } else if (dir === 'down') {
+                tetromino.matrix.forEach((row, r) => {
+                    row.forEach((val, c) => {
+                        if (val !== 0) playfield[tetromino.row + r][tetromino.col + c] = val === '🐸' ? '🐸' : tetromino.color;
+                    });
+                });
+                clearLines();
+                getNewTetromino();
+            }
+        }
+
+        function rotate() {
+            const matrix = tetromino.matrix;
+            const newMatrix = matrix[0].map((_, i) => matrix.map(row => row[i]).reverse());
+            if (isValidMove(newMatrix, 0, 0)) tetromino.matrix = newMatrix;
+            draw();
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, COLS, ROWS);
+            
+            // 필드 그리기
+            playfield.forEach((row, r) => {
+                row.forEach((cell, c) => {
+                    if (cell !== '0') drawCell(c, r, cell);
+                });
+            });
+
+            // 현재 블록 그리기
+            if (tetromino) {
+                tetromino.matrix.forEach((row, r) => {
+                    row.forEach((val, c) => {
+                        if (val !== 0) drawCell(tetromino.col + c, tetromino.row + r, val === '🐸' ? '🐸' : tetromino.color);
+                    });
+                });
+            }
+        }
+
+        function drawCell(x, y, type) {
+            if (type === '🐸') {
+                ctx.font = '1px Arial';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('🐸', x + 0.5, y + 0.5);
+            } else {
+                ctx.fillStyle = type;
+                ctx.fillRect(x, y, 0.9, 0.9);
+                ctx.strokeStyle = 'white';
+                ctx.lineWidth = 0.05;
+                ctx.strokeRect(x, y, 0.9, 0.9);
+            }
+        }
+
+        function update(time = 0) {
+            if (gameOver) return;
+            const dt = time - lastTime;
+            lastTime = time;
+            dropCounter += dt;
+            if (dropCounter > dropInterval) {
+                move('down');
+                dropCounter = 0;
+            }
+            draw();
+            rAF = requestAnimationFrame(update);
+        }
+
+        // 버튼 이벤트
+        document.getElementById('btn-left').addEventListener('click', () => move('left'));
+        document.getElementById('btn-right').addEventListener('click', () => move('right'));
+        document.getElementById('btn-rotate').addEventListener('click', rotate);
+        document.getElementById('btn-down').addEventListener('click', () => move('down'));
+        document.getElementById('btn-drop').addEventListener('click', () => { while(!gameOver && isValidMove(tetromino.matrix, 1, 0)) move('down'); move('down'); });
+
+        // 키보드
+        document.addEventListener('keydown', e => {
+            if(gameOver) return;
+            if(e.key === 'ArrowLeft') move('left');
+            if(e.key === 'ArrowRight') move('right');
+            if(e.key === 'ArrowDown') move('down');
+            if(e.key === 'ArrowUp') rotate();
+            if(e.key === ' ') { while(!gameOver && isValidMove(tetromino.matrix, 1, 0)) move('down'); move('down'); }
+        });
+    </script>
+</body>
+</html>
